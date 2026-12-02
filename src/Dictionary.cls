@@ -466,7 +466,7 @@ Attribute Item.VB_UserMemId = 0
     End If
 End Property
 Public Property Let Item(ByRef Key As Variant, ByRef Item As Variant)
-    If IsObject(Item) Or (VarType(Item) = vbDataObject) Then
+    If IsObject(Item) Then
         Err.Raise 450, TypeName(Me) & ".Item", "'Set' is required"
     End If
     Dim i As Long: GetIndex Key, i, Var.LastHash.hVal _
@@ -1120,7 +1120,7 @@ Public Property Get ItemAtIndex(ByVal i As Long) As Variant
 End Property
 Public Property Let ItemAtIndex(ByVal i As Long, ByRef Item As Variant)
     If i < 0 Or i >= Var.UsedCount Then Err.Raise 9
-    If IsObject(Item) Or (VarType(Item) = vbDataObject) Then
+    If IsObject(Item) Then
         Err.Raise 450, TypeName(Me) & ".ItemAtIndex", "'Set' is required"
     End If
     '
