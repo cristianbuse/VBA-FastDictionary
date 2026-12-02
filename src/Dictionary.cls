@@ -2132,9 +2132,8 @@ Private Sub RemoveUnusedEnums(Optional ByVal searchPtr As LongPtr _
             ElseIf Mem.RPtr(0) = searchPtr Then
                 If replacePtr = NullPtr Then
                     Var.Enums.enumsColl.Remove CStr(ptr)
-                Else
-                    Mem.RPtr(0) = replacePtr
                 End If
+                Mem.RPtr(0) = replacePtr
             End If
         Next e
         Var.Enums.hasEnum = (Var.Enums.enumsColl.Count > 0)

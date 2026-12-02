@@ -1037,6 +1037,16 @@ Private Sub TestDictionaryNewEnum()
         End If
     Next v
     Debug.Assert i = UBound(arr) + 1
+    '
+    d.RemoveAll
+    d.Add 1, 1
+    d.Add 2, 2
+    i = 0
+    For Each v In d
+        i = i + 1
+        If i = 1 Then d.Remove 2
+    Next v
+    Debug.Assert i = 1
 End Sub
 
 Private Sub TestDictionaryRemove()
