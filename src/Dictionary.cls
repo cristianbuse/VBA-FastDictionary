@@ -1413,7 +1413,7 @@ Public Property Get KeysItems2D() As Variant()
 End Property
 
 Public Sub PredictCount(ByVal expectedCount As Long)
-    Const maxGroups As Long = HashMeta.[_modHM] / groupSize
+    Const maxGroups As Long = HashMeta.[_modHM] / &H80&
     Dim expectedGroups As Long
     '
     If expectedCount <= 0 Then Exit Sub
@@ -1423,8 +1423,9 @@ Public Sub PredictCount(ByVal expectedCount As Long)
     '
     If Var.Hash.GroupCount = 0 Then
         If expectedGroups > initialGroupCount Then Init expectedGroups
-    ElseIf expectedGroups > Var.Hash.GroupCount * 2 Then
+    ElseIf expectedGroups > Var.Hash.GroupCount Then
         Rehash expectedGroups
+        'Could ReDim Preserve here
     End If
 End Sub
 
