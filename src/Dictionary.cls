@@ -518,25 +518,26 @@ Public Sub IEnumVARIANT_Next(ByVal celt As Long _
     #End If
     '
     GetMemPtr currItemAddr, currItemPtr
-    If currItemPtr = NullPtr Then
-        rgVar = Empty
-        Exit Sub
-    End If
     '
     VariantCopy rgVar, currItemPtr
     If VarPtr(pceltFetched) = NullPtr Then
         GetMemPtr currItemPtr + nextItemOffset, nextItemPtr
-        If nextItemPtr = NullPtr Then 'Restore original vtbl
-            GetMemPtr ptr, vtbl
-            GetMemPtr vtbl + ptrSize * 7, temp
-            PutMemPtr ptr, temp
-        End If
         PutMemPtr currItemAddr, nextItemPtr
+        If nextItemPtr = NullPtr Then RestoreVtbl ptr
     Else
         GetMemPtr currItemPtr + nextItemOffset, temp
         PutMemPtr currItemAddr, temp
         pceltFetched = 1
+        If temp = NullPtr Then RestoreVtbl ptr
     End If
+End Sub
+Private Sub RestoreVtbl(ByVal ptr As LongPtr)
+    Dim vtbl As LongPtr
+    Dim temp As LongPtr
+    '
+    GetMemPtr ptr, vtbl
+    GetMemPtr vtbl + ptrSize * 7, temp
+    PutMemPtr ptr, temp
 End Sub
 #End If
 
@@ -1837,9 +1838,9 @@ Friend Sub InitStructs(ByRef dict As Dictionary _
     End If
     h.saP.pvData = prevPtr + h.nextPtrOffset
     Mem.RPtr(0) = v.Dealloc.ThisPtr
+Initialized:
 #End If
     '
-Initialized:
 #If x64StackIssues Then
     If m.ItemGetCallPtr(0) <> h.stItemGet.callTypePtr Or _
        m.NewEnumCallPtr(0) <> h.stNewEnum.callTypePtr Then FixStackBugs h
@@ -2132,6 +2133,9 @@ Private Sub RemoveUnusedEnums(Optional ByVal searchPtr As LongPtr _
             ElseIf Mem.RPtr(0) = searchPtr Then
                 If replacePtr = NullPtr Then
                     Var.Enums.enumsColl.Remove CStr(ptr)
+                    #If TWINBASIC Then
+                        RestoreVtbl ptr
+                    #End If
                 End If
                 Mem.RPtr(0) = replacePtr
             End If
