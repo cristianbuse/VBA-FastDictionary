@@ -1047,6 +1047,22 @@ Private Sub TestDictionaryNewEnum()
         If i = 1 Then d.Remove 2
     Next v
     Debug.Assert i = 1
+    '
+    d.RemoveAll
+    For i = 1 To 6
+        d.Add i, i
+    Next i
+    i = 0
+    For Each v In d
+        i = i + 1
+        If i = 1 Then
+            d.Remove 5
+            d.Remove 4
+            d.Remove 6
+            d.Add 7, 7
+        End If
+    Next v
+    Debug.Assert i = 4
 End Sub
 
 Private Sub TestDictionaryRemove()

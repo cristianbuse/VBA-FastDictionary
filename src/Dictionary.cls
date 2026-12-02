@@ -649,6 +649,7 @@ Public Function Add(ByRef Key As Variant _
                 .saP.pvData = .dPtr
             End With
         End If
+        Var.Keys(i + 1) = Empty 'Clear NextPtr if leftover from Remove
     End If
     If IsObject(Item) Then
         Var.Meta(i) = hVal Or isItemObjBit
@@ -664,6 +665,7 @@ Public Function Add(ByRef Key As Variant _
         If Var.Enums.hasEnum Then
             RemoveUnusedEnums
             If i > 0 Then Var.Keys(i - 1).NextPtr = VarPtr(.Value)
+            Var.Keys(i).NextPtr = NullPtr 'Clear NextPtr if leftover from Remove
         End If
         .IsItemObj = IsObject(Item)
         If .IsItemObj Then
