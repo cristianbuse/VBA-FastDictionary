@@ -302,8 +302,7 @@ End Enum
 
 Private Type Lookups
     ByteShiftL(0 To groupSize - 1) As LongPtr
-    ByteMask(0 To groupSize - 1) As LongPtr
-    ByteOff(0 To groupSize - 1) As LongPtr
+    KeepMask(0 To groupSize - 1) As LongPtr
     PositionMask(0 To groupSize - 2) As LongPtr
     CountMask(0 To groupSize) As LongPtr
 #If x64 Then
@@ -581,9 +580,8 @@ Public Function Add(ByRef Key As Variant _
         controlByte = Var.LastHash.controlByte
         Var.LastHash.isSet = False
     Else
-        GetIndex Key, i, hVal, groupSlot, controlByte, hashOnly:=Var.AllowDuplicateKeys _
-                                                     , IgnoreErrors:=IgnoreErrors
-        If i <> notFound Then
+        GetIndex Key, i, hVal, groupSlot, controlByte, IgnoreErrors:=IgnoreErrors
+        If i <> notFound And Not Var.AllowDuplicateKeys Then
             If IgnoreErrors Then Exit Function
             Err.Raise 457, TypeName(Me) & ".Add"
         End If
@@ -1215,7 +1213,7 @@ Public Property Let Key(ByRef OldKey As Variant, ByRef NewKey As Variant)
     Dim controlByte As Long
     Dim i As Long
     '
-    GetIndex NewKey, i, hVal, , controlByte
+    GetIndex NewKey, i, hVal, , controlByte, hashOnly:=Var.AllowDuplicateKeys
     If i > notFound Then Err.Raise 457
     GetIndex OldKey, i, , groupSlot, , posInGroup
     '
@@ -1229,64 +1227,69 @@ Public Property Let Key(ByRef OldKey As Variant, ByRef NewKey As Variant)
         #End If
     End If
     '
-    'Replace Key and Meta while preserving Item
-#If x64 Then
-    Dim isObj As Boolean: isObj = CBool(hVal And HashMeta.hmObject)
-    If Var.Enums.hasEnum Then
-        RemoveUnusedEnums
-        With Mem.Common(0)
-            .saP.pvData = VarPtr(Var.Keys(i)) + nextItemOffset
-            Dim ptr As LongPtr: ptr = Mem.RPtr(0)
+    Do
+        'Replace Key and Meta while preserving Item
+    #If x64 Then
+        Dim isObj As Boolean: isObj = CBool(hVal And HashMeta.hmObject)
+        If Var.Enums.hasEnum Then
+            RemoveUnusedEnums
+            With Mem.Common(0)
+                .saP.pvData = VarPtr(Var.Keys(i)) + nextItemOffset
+                Dim ptr As LongPtr: ptr = Mem.RPtr(0)
+                If isObj Then Set Var.Keys(i) = NewKey Else Var.Keys(i) = NewKey
+                Mem.RPtr(0) = ptr
+                .saP.pvData = .dPtr
+            End With
+        Else
             If isObj Then Set Var.Keys(i) = NewKey Else Var.Keys(i) = NewKey
-            Mem.RPtr(0) = ptr
-            .saP.pvData = .dPtr
+        End If
+        If Var.Meta(i) And isItemObjBit Then hVal = hVal Or isItemObjBit
+        Var.Meta(i) = hVal
+    #Else
+        With Var.Keys(i)
+            .IsKeyObj = CBool(hVal And HashMeta.hmObject)
+            If .IsKeyObj Then Set .Value = NewKey Else .Value = NewKey
+            .Meta = hVal
         End With
-    Else
-        If isObj Then Set Var.Keys(i) = NewKey Else Var.Keys(i) = NewKey
-    End If
-    If Var.Meta(i) And isItemObjBit Then hVal = hVal Or isItemObjBit
-    Var.Meta(i) = hVal
-#Else
-    With Var.Keys(i)
-        .IsKeyObj = CBool(hVal And HashMeta.hmObject)
-        If .IsKeyObj Then Set .Value = NewKey Else .Value = NewKey
-        .Meta = hVal
-    End With
-#End If
-    '
-    ClearMapIndex groupSlot, posInGroup
-    '
-    'Update hash map with new key
-    groupSlot = hVal And Var.Hash.GroupMask
-    Do While Var.Hash.Groups(groupSlot).Count = groupSize
-         groupSlot = (groupSlot + 1) Mod Var.Hash.GroupCount
-    Loop
-    With Var.Hash.Groups(groupSlot)
-        .Index(.Count) = i
-        .Control = .Control Or (controlByte * Mem.Look(0).ByteShiftL(.Count))
-        .Count = .Count + 1
-        .WasEverFull = .WasEverFull Or (.Count = groupSize)
-    End With
+    #End If
+        '
+        ClearMapIndex groupSlot, posInGroup
+        '
+        'Update hash map with new key
+        groupSlot = hVal And Var.Hash.GroupMask
+        Do While Var.Hash.Groups(groupSlot).Count = groupSize
+             groupSlot = (groupSlot + 1) Mod Var.Hash.GroupCount
+        Loop
+        With Var.Hash.Groups(groupSlot)
+            .Index(.Count) = i
+            .Control = .Control Or (controlByte * Mem.Look(0).ByteShiftL(.Count))
+            .Count = .Count + 1
+            .WasEverFull = .WasEverFull Or (.Count = groupSize)
+        End With
+        '
+        GetIndex OldKey, i, , groupSlot, , posInGroup
+    Loop Until i = notFound
 End Property
 
 Private Sub ClearMapIndex(ByRef groupSlot As Long, ByRef posInGroup As Long)
     Dim lastPos As Long
+    Dim i As Long
+    Dim m As LongPtr
     '
     With Var.Hash.Groups(groupSlot)
         lastPos = .Count - 1
-        If posInGroup < lastPos Then 'Swap
-            .Index(posInGroup) = .Index(lastPos)
-            .Control = .Control And Mem.Look(0).ByteOff(posInGroup)
+        '
+        For i = posInGroup To lastPos - 1
+            .Index(i) = .Index(i + 1)
+        Next i
+        '
+        m = Mem.Look(0).KeepMask(posInGroup)
 #If JapanYen Then
-            .Control = .Control Or Fix(((.Control And Mem.Look(0).ByteMask(lastPos)) _
-                                   / Mem.Look(0).ByteShiftL(lastPos - posInGroup)))
+        .Control = (.Control And m) Or (Fix(.Control / 256) And Not m)
 #Else
-            .Control = .Control Or ((.Control And Mem.Look(0).ByteMask(lastPos)) _
-                                   \ Mem.Look(0).ByteShiftL(lastPos - posInGroup))
+        .Control = (.Control And m) Or ((.Control \ 256) And Not m)
 #End If
-        End If
         .Index(lastPos) = 0
-        .Control = .Control And Mem.Look(0).ByteOff(lastPos)
         .Count = .Count - 1
     End With
 End Sub
@@ -1556,14 +1559,11 @@ Private Sub InitLookups(ByRef vlook As Lookups)
     '
     With vlook
         .ByteShiftL(0) = 1
-        .ByteMask(0) = &H7F
-        .ByteOff(0) = Not .ByteMask(0)
         For i = 1 To groupSize - 1
             .PositionMask(i - 1) = .ByteShiftL(i - 1) * &H80
             .ByteShiftL(i) = .ByteShiftL(i - 1) * &H100
             .CountMask(i) = .PositionMask(i - 1) + .CountMask(i - 1)
-            .ByteMask(i) = .ByteMask(i - 1) * &H100
-            .ByteOff(i) = Not .ByteMask(i)
+            .KeepMask(i) = .KeepMask(i - 1) * &H100 + &H7F
         Next i
         .CountMask(groupSize) = highBitOnly
         '

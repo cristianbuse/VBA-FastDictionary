@@ -113,24 +113,40 @@ Private Sub TestDictionaryAllowDuplicateKeys()
     '
     d.Add 1, 2
     d.Add 1, 3
+    d.Add 1, 4
     '
     Debug.Assert d(1) = 2
-    Debug.Assert d.Count = 2
+    Debug.Assert d.Count = 3
     Debug.Assert d.Items()(0) = 2
     Debug.Assert d.Items()(1) = 3
+    Debug.Assert d.Items()(2) = 4
+    Debug.Assert d.ItemAtIndex(0) = 2
+    Debug.Assert d.ItemAtIndex(1) = 3
+    Debug.Assert d.ItemAtIndex(2) = 4
+    Debug.Assert d.Index(1) = 0
     '
     d.Remove 1
     Debug.Assert d(1) = 3
     '
-    d.Add 1, 4
+    d.Add 1, 5
     Debug.Assert d(1) = 3
-    Debug.Assert d.Count = 2
+    Debug.Assert d.Count = 3
     Debug.Assert d.Items()(0) = 3
     Debug.Assert d.Items()(1) = 4
+    Debug.Assert d.Items()(2) = 5
+    Debug.Assert d.ItemAtIndex(0) = 3
+    Debug.Assert d.ItemAtIndex(1) = 4
+    Debug.Assert d.ItemAtIndex(2) = 5
+    Debug.Assert d.Index(1) = 0
     '
+    d.Add 2, 9
     d.Key(1) = 2
-    Debug.Assert d(1) = 4
-    Debug.Assert d(2) = 3
+    Debug.Assert d(2) = 9
+    '
+    Dim v As Variant
+    For Each v In d
+        Debug.Assert v = 2
+    Next v
     '
     On Error Resume Next
     d.AllowDuplicateKeys = False
@@ -138,7 +154,19 @@ Private Sub TestDictionaryAllowDuplicateKeys()
     On Error GoTo 0
     '
     d.RemoveAll
-    d.AllowDuplicateKeys = False
+    d.AllowDuplicateKeys = False 'Allowed if no items
+    d.AllowDuplicateKeys = True
+    '
+    Dim i As Long
+    For i = 1 To 17
+        d.Add "k", i
+    Next i
+    For i = 1 To 16
+        d.Remove "k"
+    Next i
+    d.Add "k", 18
+    Debug.Assert d("k") = 17
+    Debug.Assert d.Index("k") = 0
 End Sub
 
 Private Sub TestDictionaryCompare()
