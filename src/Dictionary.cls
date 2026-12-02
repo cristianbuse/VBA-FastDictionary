@@ -591,21 +591,57 @@ Public Function Add(ByRef Key As Variant _
     Add = True
     '
     If Var.Count > Var.UBound Then
-        Var.UBound = Var.UBound * 2 + 1
-        ReDim Preserve Var.Items(0 To Var.UBound)
-        '
-        If Var.Enums.hasEnum Then
-            Dim ptr As LongPtr: ptr = VarPtr(Var.Keys(0))
-            RemoveUnusedEnums
-        End If
-        #If x64 Then 'Extra member for safe IEnumVariant
-            ReDim Preserve Var.Keys(0 To Var.UBound + 1)
-            ReDim Preserve Var.Meta(0 To Var.UBound)
-        #Else
-            ReDim Preserve Var.Keys(0 To Var.UBound)
-        #End If
-        If Var.Enums.hasEnum Then
-            ShiftEnumPointers VarPtr(Var.Keys(0)) - ptr
+        If (Var.Count > Var.UsedCount * 2) And (Not Var.Enums.hasEnum) Then
+            'Compact storage as there are too many removed items
+            Dim m As Long, j As Long, k As Long
+            '
+            For j = 0 To Var.Count - 1
+                #If x64 Then
+                    m = Var.Meta(j)
+                #Else
+                    m = Var.Keys(j).Meta
+                #End If
+                If m <> hmRemoved Then
+                    If j <> k Then
+#If x64 Then
+                        If m And hmObject Then Set Var.Keys(k) = Var.Keys(j) _
+                                          Else Var.Keys(k) = Var.Keys(j)
+                        If m And isItemObjBit Then Set Var.Items(k) = Var.Items(j) _
+                                              Else Var.Items(k) = Var.Items(j)
+                        Var.Meta(k) = m
+                        Var.Keys(j) = Empty
+                        Var.Meta(j) = 0
+#Else
+                        If Var.Keys(j).IsItemObj Then Set Var.Items(k) = Var.Items(j) _
+                                                 Else Var.Items(k) = Var.Items(j)
+                        Var.Keys(k) = Var.Keys(j)
+                        Var.Keys(j) = Var.Keys(Var.UBound)
+#End If
+                        Var.Items(j) = Empty
+                    End If
+                    k = k + 1
+                End If
+            Next j
+            Var.Count = Var.UsedCount
+            Rehash Var.Hash.GroupCount
+            UpdateGroupControl hVal, groupSlot, controlByte
+        Else
+            Var.UBound = Var.UBound * 2 + 1
+            ReDim Preserve Var.Items(0 To Var.UBound)
+            '
+            If Var.Enums.hasEnum Then
+                Dim ptr As LongPtr: ptr = VarPtr(Var.Keys(0))
+                RemoveUnusedEnums
+            End If
+            #If x64 Then 'Extra member for safe IEnumVariant
+                ReDim Preserve Var.Keys(0 To Var.UBound + 1)
+                ReDim Preserve Var.Meta(0 To Var.UBound)
+            #Else
+                ReDim Preserve Var.Keys(0 To Var.UBound)
+            #End If
+            If Var.Enums.hasEnum Then
+                ShiftEnumPointers VarPtr(Var.Keys(0)) - ptr
+            End If
         End If
     End If
     i = Var.Count
@@ -613,15 +649,7 @@ Public Function Add(ByRef Key As Variant _
     Var.UsedCount = Var.UsedCount + 1
     If Var.UsedCount > Var.Hash.MaxLoad Then
         Rehash Var.Hash.GroupCount * 2
-        groupSlot = hVal Mod Var.Hash.GroupCount
-        Do While Var.Hash.Groups(groupSlot).WasEverFull 'Unlikely after rehash
-             groupSlot = (groupSlot + 1) Mod Var.Hash.GroupCount
-        Loop
-#If JapanYen Then
-        controlByte = Fix((hVal And Var.Hash.ControlMask) / Var.Hash.GroupCount)
-#Else
-        controlByte = (hVal And Var.Hash.ControlMask) \ Var.Hash.GroupCount
-#End If
+        UpdateGroupControl hVal, groupSlot, controlByte
     ElseIf Var.Hash.Groups(groupSlot).Count = groupSize Then
         'This can only happen if ClearMapIndex was previously called
         groupSlot = hVal Mod Var.Hash.GroupCount
@@ -677,6 +705,19 @@ Public Function Add(ByRef Key As Variant _
     End With
 #End If
 End Function
+Private Sub UpdateGroupControl(ByRef hVal As Long _
+                             , ByRef groupSlot As Long _
+                             , ByRef controlByte As Long)
+    groupSlot = hVal Mod Var.Hash.GroupCount
+    Do While Var.Hash.Groups(groupSlot).WasEverFull 'Unlikely after rehash
+         groupSlot = (groupSlot + 1) Mod Var.Hash.GroupCount
+    Loop
+#If JapanYen Then
+    controlByte = Fix((hVal And Var.Hash.ControlMask) / Var.Hash.GroupCount)
+#Else
+    controlByte = (hVal And Var.Hash.ControlMask) \ Var.Hash.GroupCount
+#End If
+End Sub
 
 'Rebuilds hash table using the stored hashes with metadata
 Private Sub Rehash(ByVal newGroupCount As Long)

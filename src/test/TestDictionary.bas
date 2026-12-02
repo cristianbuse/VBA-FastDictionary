@@ -49,6 +49,7 @@ Public Sub RunAllDictionaryTests()
     TestDictionarySelf
     TestDictionaryStackFixes
     TestDictionaryTryGetItem
+    TestDictionaryCompact
     Debug.Print "Finished running dictionary tests at " & Now()
 End Sub
 
@@ -1427,4 +1428,25 @@ Private Sub TestDictionaryIsDuplicate()
     d.Add "abc", 1
     d.Add "ABC", 2
     Debug.Assert d.IsDuplicate("abc")
+End Sub
+
+Private Sub TestDictionaryCompact()
+    Dim d As New Dictionary
+    Dim i As Long
+    Dim j As Long
+    Const n As Long = 500
+    '
+    For i = 1 To n
+        d.Add i, i
+    Next i
+    '
+    For i = 1 To 100000
+        j = Int(Rnd * n) + 1
+        d.Remove j
+        d.Add j, j
+    Next i
+    '
+    For i = 1 To n
+        Debug.Assert d.Exists(i)
+    Next i
 End Sub
