@@ -48,10 +48,18 @@ Attribute VB_Exposed = False
 ''         - Checks if a specified Key exists
 ''    * Factory
 ''         - Returns a new Dictionary instance
+''    * HashVal
+''         - Hashes any value except Arrays and User-Defined Types (UDTs)
 ''    * Index
 ''         - Returns the index for a specified Key
+''    * IsDuplicate
+''         - If AllowDuplicateKeys is True then this function checks if a
+''           specific Key appears more than once
 ''    * Items
 ''         - Returns a 1D array of all the Items
+''    * ItemsByKey
+''         - Returns a Collection with all Items corresponding to a specific Key.
+''           Can return multiple Items only if AllowDuplicateKeys is True
 ''    * Keys
 ''         - Returns a 1D array of all the Keys
 ''    * KeysItems2D
@@ -897,15 +905,15 @@ Private Sub GetIndex(ByRef Key As Variant _
         #If x64 Then
             Const maskLL As LongLong = HashMeta.[_maskHM]
             Const iSignBit As Integer = &H8000
-            Const factionalBits As LongLong = &HFFFFFFFFFFFFF^
-            Const normalBit As LongLong = factionalBits + 1
+            Const fractionalBits As LongLong = &HFFFFFFFFFFFFF^
+            Const normalBit As LongLong = fractionalBits + 1
             Dim h As LongLong, bitFinder As LongLong
             '
             If (highBits And infOrNaN) = infOrNaN Then
                 hVal = (highBits * n1 + Mem.RInt(0) * n4) And [_maskHM]
             Else
                 If Mem.Common(0).d = 0 Then highBits = 0 'In case of -0#
-                h = Mem.RPtr(0) And factionalBits Or normalBit
+                h = Mem.RPtr(0) And fractionalBits Or normalBit
 #If JapanYen Then
                 bitFinder = h Or Mem.Look(0).ExpPos(Fix((highBits And &H3F0) / &H10))
                 h = Fix(h / (bitFinder And -bitFinder))
@@ -1748,7 +1756,7 @@ Friend Sub InitStructs(ByRef dict As Dictionary _
         saPtrs(4) = VarPtr(saC)
         '
         If InIde() Then
-            On Error Resume Next 'In case scrun.dll not available
+            On Error Resume Next 'In case scrrun.dll not available
             Set temp = CreateObject("Scripting.Dictionary")
             On Error GoTo 0
         End If
@@ -2007,7 +2015,7 @@ Private Sub FixStackSize(ByRef h As Globals _
     st.argSize(earlyBound) = initialSize
     st.argSize(lateBound) = newSize
     '
-    'Update size of aguments for 'invoked' asm i.e. H in 'SUB R12, 0xHHHH
+    'Update size of arguments for 'invoked' asm i.e. H in 'SUB R12, 0xHHHH
     st.argSizeInvokePtr = funcPtr + &H18
     h.saI.pvData = st.argSizeInvokePtr
     Mem.RInt(0) = newSize

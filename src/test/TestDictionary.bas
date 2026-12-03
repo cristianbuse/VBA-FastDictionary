@@ -1412,6 +1412,12 @@ Private Sub TestDictionaryTryGetItem()
     d.Add "key", 1
     Debug.Assert d.TryGetItem("key", v)
     Debug.Assert v = 1
+    '
+    Dim c As New Collection
+    d.Add c, 2
+    Debug.Assert d.TryGetItem(c, v)
+    Debug.Assert v = 2
+    Debug.Assert Not d.TryGetItem(Array(), v)
 End Sub
 
 Private Sub TestDictionaryItemsByKey()
