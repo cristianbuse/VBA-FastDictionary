@@ -303,7 +303,6 @@ End Enum
 Private Type Lookups
     ByteShiftL(0 To groupSize - 1) As LongPtr
     KeepMask(0 To groupSize - 1) As LongPtr
-    PositionMask(0 To groupSize - 2) As LongPtr
     CountMask(0 To groupSize) As LongPtr
 #If x64 Then
     ModBytePosition(0 To 15) As Long
@@ -978,7 +977,7 @@ FindNext:
                 Else 'Find next match within group
                     posInGroup = Mem.Look(0).ModBytePosition(CLng( _
                                  (-matches And matches) Mod positionPrime))
-                    matches = matches Xor Mem.Look(0).PositionMask(posInGroup)
+                    matches = matches And (matches - 1)
                 End If
                 outIndex = .Index(posInGroup)
 #If x64 Then
@@ -1567,9 +1566,8 @@ Private Sub InitLookups(ByRef vlook As Lookups)
     With vlook
         .ByteShiftL(0) = 1
         For i = 1 To groupSize - 1
-            .PositionMask(i - 1) = .ByteShiftL(i - 1) * &H80
+            .CountMask(i) = .ByteShiftL(i - 1) * &H80 + .CountMask(i - 1)
             .ByteShiftL(i) = .ByteShiftL(i - 1) * &H100
-            .CountMask(i) = .PositionMask(i - 1) + .CountMask(i - 1)
             .KeepMask(i) = .KeepMask(i - 1) * &H100 + &H7F
         Next i
         .CountMask(groupSize) = highBitOnly
