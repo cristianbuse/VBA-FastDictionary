@@ -885,7 +885,7 @@ Private Sub TestDictionaryKeysItems2D()
     d.RemoveAll
     arr = d.KeysItems2D
     Debug.Assert UBound(arr, 1) - LBound(arr, 1) = -1
-    Debug.Assert UBound(arr, 2) - LBound(arr, 2) = 0
+    Debug.Assert UBound(arr, 2) - LBound(arr, 2) = 1
 End Sub
 
 Private Sub TestDictionaryLoadFactor()

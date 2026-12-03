@@ -1374,7 +1374,7 @@ End Property
 Public Property Get KeysItems2D() As Variant()
     If Var.UsedCount = 0 Then
         Dim v As Variant
-        ReDim v(0 To 0, 0 To 0) As Variant
+        ReDim v(0 To 0, 0 To 1) As Variant
         '
         With Mem.Common(0)
             .saP.pvData = VarPtr(v) + 8
