@@ -49,6 +49,7 @@ Public Sub RunAllDictionaryTests()
     TestDictionarySelf
     TestDictionaryStackFixes
     TestDictionaryTryGetItem
+    TestDictionaryCompact
     Debug.Print "Finished running dictionary tests at " & Now()
 End Sub
 
@@ -112,24 +113,40 @@ Private Sub TestDictionaryAllowDuplicateKeys()
     '
     d.Add 1, 2
     d.Add 1, 3
+    d.Add 1, 4
     '
     Debug.Assert d(1) = 2
-    Debug.Assert d.Count = 2
+    Debug.Assert d.Count = 3
     Debug.Assert d.Items()(0) = 2
     Debug.Assert d.Items()(1) = 3
+    Debug.Assert d.Items()(2) = 4
+    Debug.Assert d.ItemAtIndex(0) = 2
+    Debug.Assert d.ItemAtIndex(1) = 3
+    Debug.Assert d.ItemAtIndex(2) = 4
+    Debug.Assert d.Index(1) = 0
     '
     d.Remove 1
     Debug.Assert d(1) = 3
     '
-    d.Add 1, 4
+    d.Add 1, 5
     Debug.Assert d(1) = 3
-    Debug.Assert d.Count = 2
+    Debug.Assert d.Count = 3
     Debug.Assert d.Items()(0) = 3
     Debug.Assert d.Items()(1) = 4
+    Debug.Assert d.Items()(2) = 5
+    Debug.Assert d.ItemAtIndex(0) = 3
+    Debug.Assert d.ItemAtIndex(1) = 4
+    Debug.Assert d.ItemAtIndex(2) = 5
+    Debug.Assert d.Index(1) = 0
     '
+    d.Add 2, 9
     d.Key(1) = 2
-    Debug.Assert d(1) = 4
-    Debug.Assert d(2) = 3
+    Debug.Assert d(2) = 9
+    '
+    Dim v As Variant
+    For Each v In d
+        Debug.Assert v = 2
+    Next v
     '
     On Error Resume Next
     d.AllowDuplicateKeys = False
@@ -137,7 +154,19 @@ Private Sub TestDictionaryAllowDuplicateKeys()
     On Error GoTo 0
     '
     d.RemoveAll
-    d.AllowDuplicateKeys = False
+    d.AllowDuplicateKeys = False 'Allowed if no items
+    d.AllowDuplicateKeys = True
+    '
+    Dim i As Long
+    For i = 1 To 17
+        d.Add "k", i
+    Next i
+    For i = 1 To 16
+        d.Remove "k"
+    Next i
+    d.Add "k", 18
+    Debug.Assert d("k") = 17
+    Debug.Assert d.Index("k") = 0
 End Sub
 
 Private Sub TestDictionaryCompare()
@@ -246,6 +275,7 @@ Private Sub TestDictionaryExists()
     d.Add SNaN, 3
     d.Add QNaN, 4
     '
+    Debug.Assert d.Exists(-0#)
     Debug.Assert d.Exists("key1")
     Debug.Assert Not d.Exists("key2")
     Debug.Assert d.Exists("key3")
@@ -855,7 +885,7 @@ Private Sub TestDictionaryKeysItems2D()
     d.RemoveAll
     arr = d.KeysItems2D
     Debug.Assert UBound(arr, 1) - LBound(arr, 1) = -1
-    Debug.Assert UBound(arr, 2) - LBound(arr, 2) = 0
+    Debug.Assert UBound(arr, 2) - LBound(arr, 2) = 1
 End Sub
 
 Private Sub TestDictionaryLoadFactor()
@@ -1037,6 +1067,32 @@ Private Sub TestDictionaryNewEnum()
         End If
     Next v
     Debug.Assert i = UBound(arr) + 1
+    '
+    d.RemoveAll
+    d.Add 1, 1
+    d.Add 2, 2
+    i = 0
+    For Each v In d
+        i = i + 1
+        If i = 1 Then d.Remove 2
+    Next v
+    Debug.Assert i = 1
+    '
+    d.RemoveAll
+    For i = 1 To 6
+        d.Add i, i
+    Next i
+    i = 0
+    For Each v In d
+        i = i + 1
+        If i = 1 Then
+            d.Remove 5
+            d.Remove 4
+            d.Remove 6
+            d.Add 7, 7
+        End If
+    Next v
+    Debug.Assert i = 4
 End Sub
 
 Private Sub TestDictionaryRemove()
@@ -1356,6 +1412,12 @@ Private Sub TestDictionaryTryGetItem()
     d.Add "key", 1
     Debug.Assert d.TryGetItem("key", v)
     Debug.Assert v = 1
+    '
+    Dim c As New Collection
+    d.Add c, 2
+    Debug.Assert d.TryGetItem(c, v)
+    Debug.Assert v = 2
+    Debug.Assert Not d.TryGetItem(Array(), v)
 End Sub
 
 Private Sub TestDictionaryItemsByKey()
@@ -1401,4 +1463,25 @@ Private Sub TestDictionaryIsDuplicate()
     d.Add "abc", 1
     d.Add "ABC", 2
     Debug.Assert d.IsDuplicate("abc")
+End Sub
+
+Private Sub TestDictionaryCompact()
+    Dim d As New Dictionary
+    Dim i As Long
+    Dim j As Long
+    Const n As Long = 500
+    '
+    For i = 1 To n
+        d.Add i, i
+    Next i
+    '
+    For i = 1 To 100000
+        j = Int(Rnd * n) + 1
+        d.Remove j
+        d.Add j, j
+    Next i
+    '
+    For i = 1 To n
+        Debug.Assert d.Exists(i)
+    Next i
 End Sub

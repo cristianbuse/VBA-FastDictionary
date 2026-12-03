@@ -48,10 +48,18 @@ Attribute VB_Exposed = False
 ''         - Checks if a specified Key exists
 ''    * Factory
 ''         - Returns a new Dictionary instance
+''    * HashVal
+''         - Hashes any value except Arrays and User-Defined Types (UDTs)
 ''    * Index
 ''         - Returns the index for a specified Key
+''    * IsDuplicate
+''         - If AllowDuplicateKeys is True then this function checks if a
+''           specific Key appears more than once
 ''    * Items
 ''         - Returns a 1D array of all the Items
+''    * ItemsByKey
+''         - Returns a Collection with all Items corresponding to a specific Key.
+''           Can return multiple Items only if AllowDuplicateKeys is True
 ''    * Keys
 ''         - Returns a 1D array of all the Keys
 ''    * KeysItems2D
@@ -302,9 +310,7 @@ End Enum
 
 Private Type Lookups
     ByteShiftL(0 To groupSize - 1) As LongPtr
-    ByteMask(0 To groupSize - 1) As LongPtr
-    ByteOff(0 To groupSize - 1) As LongPtr
-    PositionMask(0 To groupSize - 2) As LongPtr
+    KeepMask(0 To groupSize - 1) As LongPtr
     CountMask(0 To groupSize) As LongPtr
 #If x64 Then
     ModBytePosition(0 To 15) As Long
@@ -466,7 +472,7 @@ Attribute Item.VB_UserMemId = 0
     End If
 End Property
 Public Property Let Item(ByRef Key As Variant, ByRef Item As Variant)
-    If IsObject(Item) Or (VarType(Item) = vbDataObject) Then
+    If IsObject(Item) Then
         Err.Raise 450, TypeName(Me) & ".Item", "'Set' is required"
     End If
     Dim i As Long: GetIndex Key, i, Var.LastHash.hVal _
@@ -518,25 +524,26 @@ Public Sub IEnumVARIANT_Next(ByVal celt As Long _
     #End If
     '
     GetMemPtr currItemAddr, currItemPtr
-    If currItemPtr = NullPtr Then
-        rgVar = Empty
-        Exit Sub
-    End If
     '
     VariantCopy rgVar, currItemPtr
     If VarPtr(pceltFetched) = NullPtr Then
         GetMemPtr currItemPtr + nextItemOffset, nextItemPtr
-        If nextItemPtr = NullPtr Then 'Restore original vtbl
-            GetMemPtr ptr, vtbl
-            GetMemPtr vtbl + ptrSize * 7, temp
-            PutMemPtr ptr, temp
-        End If
         PutMemPtr currItemAddr, nextItemPtr
+        If nextItemPtr = NullPtr Then RestoreVtbl ptr
     Else
         GetMemPtr currItemPtr + nextItemOffset, temp
         PutMemPtr currItemAddr, temp
         pceltFetched = 1
+        If temp = NullPtr Then RestoreVtbl ptr
     End If
+End Sub
+Private Sub RestoreVtbl(ByVal ptr As LongPtr)
+    Dim vtbl As LongPtr
+    Dim temp As LongPtr
+    '
+    GetMemPtr ptr, vtbl
+    GetMemPtr vtbl + ptrSize * 7, temp
+    PutMemPtr ptr, temp
 End Sub
 #End If
 
@@ -580,9 +587,8 @@ Public Function Add(ByRef Key As Variant _
         controlByte = Var.LastHash.controlByte
         Var.LastHash.isSet = False
     Else
-        GetIndex Key, i, hVal, groupSlot, controlByte, hashOnly:=Var.AllowDuplicateKeys _
-                                                     , IgnoreErrors:=IgnoreErrors
-        If i <> notFound Then
+        GetIndex Key, i, hVal, groupSlot, controlByte, IgnoreErrors:=IgnoreErrors
+        If i <> notFound And Not Var.AllowDuplicateKeys Then
             If IgnoreErrors Then Exit Function
             Err.Raise 457, TypeName(Me) & ".Add"
         End If
@@ -590,21 +596,57 @@ Public Function Add(ByRef Key As Variant _
     Add = True
     '
     If Var.Count > Var.UBound Then
-        Var.UBound = Var.UBound * 2 + 1
-        ReDim Preserve Var.Items(0 To Var.UBound)
-        '
-        If Var.Enums.hasEnum Then
-            Dim ptr As LongPtr: ptr = VarPtr(Var.Keys(0))
-            RemoveUnusedEnums
-        End If
-        #If x64 Then 'Extra member for safe IEnumVariant
-            ReDim Preserve Var.Keys(0 To Var.UBound + 1)
-            ReDim Preserve Var.Meta(0 To Var.UBound)
-        #Else
-            ReDim Preserve Var.Keys(0 To Var.UBound)
-        #End If
-        If Var.Enums.hasEnum Then
-            ShiftEnumPointers VarPtr(Var.Keys(0)) - ptr
+        If (Var.Count > Var.UsedCount * 2) And (Not Var.Enums.hasEnum) Then
+            'Compact storage as there are too many removed items
+            Dim m As Long, j As Long, k As Long
+            '
+            For j = 0 To Var.Count - 1
+                #If x64 Then
+                    m = Var.Meta(j)
+                #Else
+                    m = Var.Keys(j).Meta
+                #End If
+                If m <> hmRemoved Then
+                    If j <> k Then
+#If x64 Then
+                        If m And hmObject Then Set Var.Keys(k) = Var.Keys(j) _
+                                          Else Var.Keys(k) = Var.Keys(j)
+                        If m And isItemObjBit Then Set Var.Items(k) = Var.Items(j) _
+                                              Else Var.Items(k) = Var.Items(j)
+                        Var.Meta(k) = m
+                        Var.Keys(j) = Empty
+                        Var.Meta(j) = 0
+#Else
+                        If Var.Keys(j).IsItemObj Then Set Var.Items(k) = Var.Items(j) _
+                                                 Else Var.Items(k) = Var.Items(j)
+                        Var.Keys(k) = Var.Keys(j)
+                        Var.Keys(j) = Var.Keys(Var.UBound)
+#End If
+                        Var.Items(j) = Empty
+                    End If
+                    k = k + 1
+                End If
+            Next j
+            Var.Count = Var.UsedCount
+            Rehash Var.Hash.GroupCount
+            UpdateGroupControl hVal, groupSlot, controlByte
+        Else
+            Var.UBound = Var.UBound * 2 + 1
+            ReDim Preserve Var.Items(0 To Var.UBound)
+            '
+            If Var.Enums.hasEnum Then
+                Dim ptr As LongPtr: ptr = VarPtr(Var.Keys(0))
+                RemoveUnusedEnums
+            End If
+            #If x64 Then 'Extra member for safe IEnumVariant
+                ReDim Preserve Var.Keys(0 To Var.UBound + 1)
+                ReDim Preserve Var.Meta(0 To Var.UBound)
+            #Else
+                ReDim Preserve Var.Keys(0 To Var.UBound)
+            #End If
+            If Var.Enums.hasEnum Then
+                ShiftEnumPointers VarPtr(Var.Keys(0)) - ptr
+            End If
         End If
     End If
     i = Var.Count
@@ -612,15 +654,7 @@ Public Function Add(ByRef Key As Variant _
     Var.UsedCount = Var.UsedCount + 1
     If Var.UsedCount > Var.Hash.MaxLoad Then
         Rehash Var.Hash.GroupCount * 2
-        groupSlot = hVal Mod Var.Hash.GroupCount
-        Do While Var.Hash.Groups(groupSlot).WasEverFull 'Unlikely after rehash
-             groupSlot = (groupSlot + 1) Mod Var.Hash.GroupCount
-        Loop
-#If JapanYen Then
-        controlByte = Fix((hVal And Var.Hash.ControlMask) / Var.Hash.GroupCount)
-#Else
-        controlByte = (hVal And Var.Hash.ControlMask) \ Var.Hash.GroupCount
-#End If
+        UpdateGroupControl hVal, groupSlot, controlByte
     ElseIf Var.Hash.Groups(groupSlot).Count = groupSize Then
         'This can only happen if ClearMapIndex was previously called
         groupSlot = hVal Mod Var.Hash.GroupCount
@@ -648,6 +682,7 @@ Public Function Add(ByRef Key As Variant _
                 .saP.pvData = .dPtr
             End With
         End If
+        Var.Keys(i + 1) = Empty 'Clear NextPtr if leftover from Remove
     End If
     If IsObject(Item) Then
         Var.Meta(i) = hVal Or isItemObjBit
@@ -663,6 +698,7 @@ Public Function Add(ByRef Key As Variant _
         If Var.Enums.hasEnum Then
             RemoveUnusedEnums
             If i > 0 Then Var.Keys(i - 1).NextPtr = VarPtr(.Value)
+            Var.Keys(i).NextPtr = NullPtr 'Clear NextPtr if leftover from Remove
         End If
         .IsItemObj = IsObject(Item)
         If .IsItemObj Then
@@ -674,6 +710,19 @@ Public Function Add(ByRef Key As Variant _
     End With
 #End If
 End Function
+Private Sub UpdateGroupControl(ByRef hVal As Long _
+                             , ByRef groupSlot As Long _
+                             , ByRef controlByte As Long)
+    groupSlot = hVal Mod Var.Hash.GroupCount
+    Do While Var.Hash.Groups(groupSlot).WasEverFull 'Unlikely after rehash
+         groupSlot = (groupSlot + 1) Mod Var.Hash.GroupCount
+    Loop
+#If JapanYen Then
+    controlByte = Fix((hVal And Var.Hash.ControlMask) / Var.Hash.GroupCount)
+#Else
+    controlByte = (hVal And Var.Hash.ControlMask) \ Var.Hash.GroupCount
+#End If
+End Sub
 
 'Rebuilds hash table using the stored hashes with metadata
 Private Sub Rehash(ByVal newGroupCount As Long)
@@ -788,11 +837,12 @@ Private Sub GetIndex(ByRef Key As Variant _
                 End If
             Else
 #End If
-                .saI.rgsabound0.cElements = Len(Key)
                 If Var.Compare = vbBinaryCompare Then
+                    .saI.rgsabound0.cElements = Len(Key)
                     .saI.pvData = StrPtr(Key)
                 Else
                     Dim s As String: s = LCase$(Key)
+                    .saI.rgsabound0.cElements = Len(s)
                     .saI.pvData = StrPtr(s)
                 End If
                 hVal = 0
@@ -851,18 +901,19 @@ Private Sub GetIndex(ByRef Key As Variant _
         End With
         Const n1& = 1201, n2& = 2701, n3& = 131, n4& = 28571
         Const infOrNaN As Integer = &H7FF0 'Exponent bits for Double Float
+        Dim highBits As Integer: highBits = Mem.RInt(3)
         #If x64 Then
             Const maskLL As LongLong = HashMeta.[_maskHM]
             Const iSignBit As Integer = &H8000
-            Const factionalBits As LongLong = &HFFFFFFFFFFFFF^
-            Const normalBit As LongLong = factionalBits + 1
+            Const fractionalBits As LongLong = &HFFFFFFFFFFFFF^
+            Const normalBit As LongLong = fractionalBits + 1
             Dim h As LongLong, bitFinder As LongLong
-            Dim highBits As Integer: highBits = Mem.RInt(3)
             '
             If (highBits And infOrNaN) = infOrNaN Then
                 hVal = (highBits * n1 + Mem.RInt(0) * n4) And [_maskHM]
             Else
-                h = Mem.RPtr(0) And factionalBits Or normalBit
+                If Mem.Common(0).d = 0 Then highBits = 0 'In case of -0#
+                h = Mem.RPtr(0) And fractionalBits Or normalBit
 #If JapanYen Then
                 bitFinder = h Or Mem.Look(0).ExpPos(Fix((highBits And &H3F0) / &H10))
                 h = Fix(h / (bitFinder And -bitFinder))
@@ -874,9 +925,13 @@ Private Sub GetIndex(ByRef Key As Variant _
                 hVal = CLng(h And maskLL) Or m
             End If
         #Else
-            If (Mem.RInt(3) And infOrNaN) = infOrNaN Then m = 0
+            If (highBits And infOrNaN) = infOrNaN Then
+                m = 0
+            ElseIf Mem.Common(0).d = 0 Then
+                highBits = 0 'In case of -0#
+            End If
             hVal = (Mem.RInt(0) * n4 + Mem.RInt(1) * n3 _
-                  + Mem.RInt(2) * n2 + Mem.RInt(3) * n1) And [_maskHM] Or m
+                  + Mem.RInt(2) * n2 + highBits * n1) And [_maskHM] Or m
         #End If
     Else
         hVal = vt 'vbEmpty (0) or vbNull (1)
@@ -930,7 +985,7 @@ FindNext:
                 Else 'Find next match within group
                     posInGroup = Mem.Look(0).ModBytePosition(CLng( _
                                  (-matches And matches) Mod positionPrime))
-                    matches = matches Xor Mem.Look(0).PositionMask(posInGroup)
+                    matches = matches And (matches - 1)
                 End If
                 outIndex = .Index(posInGroup)
 #If x64 Then
@@ -1076,7 +1131,7 @@ Public Property Get ItemAtIndex(ByVal i As Long) As Variant
 End Property
 Public Property Let ItemAtIndex(ByVal i As Long, ByRef Item As Variant)
     If i < 0 Or i >= Var.UsedCount Then Err.Raise 9
-    If IsObject(Item) Or (VarType(Item) = vbDataObject) Then
+    If IsObject(Item) Then
         Err.Raise 450, TypeName(Me) & ".ItemAtIndex", "'Set' is required"
     End If
     '
@@ -1171,7 +1226,7 @@ Public Property Let Key(ByRef OldKey As Variant, ByRef NewKey As Variant)
     Dim controlByte As Long
     Dim i As Long
     '
-    GetIndex NewKey, i, hVal, , controlByte
+    GetIndex NewKey, i, hVal, , controlByte, hashOnly:=Var.AllowDuplicateKeys
     If i > notFound Then Err.Raise 457
     GetIndex OldKey, i, , groupSlot, , posInGroup
     '
@@ -1185,64 +1240,69 @@ Public Property Let Key(ByRef OldKey As Variant, ByRef NewKey As Variant)
         #End If
     End If
     '
-    'Replace Key and Meta while preserving Item
-#If x64 Then
-    Dim isObj As Boolean: isObj = CBool(hVal And HashMeta.hmObject)
-    If Var.Enums.hasEnum Then
-        RemoveUnusedEnums
-        With Mem.Common(0)
-            .saP.pvData = VarPtr(Var.Keys(i)) + nextItemOffset
-            Dim ptr As LongPtr: ptr = Mem.RPtr(0)
+    Do
+        'Replace Key and Meta while preserving Item
+    #If x64 Then
+        Dim isObj As Boolean: isObj = CBool(hVal And HashMeta.hmObject)
+        If Var.Enums.hasEnum Then
+            RemoveUnusedEnums
+            With Mem.Common(0)
+                .saP.pvData = VarPtr(Var.Keys(i)) + nextItemOffset
+                Dim ptr As LongPtr: ptr = Mem.RPtr(0)
+                If isObj Then Set Var.Keys(i) = NewKey Else Var.Keys(i) = NewKey
+                Mem.RPtr(0) = ptr
+                .saP.pvData = .dPtr
+            End With
+        Else
             If isObj Then Set Var.Keys(i) = NewKey Else Var.Keys(i) = NewKey
-            Mem.RPtr(0) = ptr
-            .saP.pvData = .dPtr
+        End If
+        If Var.Meta(i) And isItemObjBit Then hVal = hVal Or isItemObjBit
+        Var.Meta(i) = hVal
+    #Else
+        With Var.Keys(i)
+            .IsKeyObj = CBool(hVal And HashMeta.hmObject)
+            If .IsKeyObj Then Set .Value = NewKey Else .Value = NewKey
+            .Meta = hVal
         End With
-    Else
-        If isObj Then Set Var.Keys(i) = NewKey Else Var.Keys(i) = NewKey
-    End If
-    If Var.Meta(i) And isItemObjBit Then hVal = hVal Or isItemObjBit
-    Var.Meta(i) = hVal
-#Else
-    With Var.Keys(i)
-        .IsKeyObj = CBool(hVal And HashMeta.hmObject)
-        If .IsKeyObj Then Set .Value = NewKey Else .Value = NewKey
-        .Meta = hVal
-    End With
-#End If
-    '
-    ClearMapIndex groupSlot, posInGroup
-    '
-    'Update hash map with new key
-    groupSlot = hVal And Var.Hash.GroupMask
-    Do While Var.Hash.Groups(groupSlot).Count = groupSize
-         groupSlot = (groupSlot + 1) Mod Var.Hash.GroupCount
-    Loop
-    With Var.Hash.Groups(groupSlot)
-        .Index(.Count) = i
-        .Control = .Control Or (controlByte * Mem.Look(0).ByteShiftL(.Count))
-        .Count = .Count + 1
-        .WasEverFull = .WasEverFull Or (.Count = groupSize)
-    End With
+    #End If
+        '
+        ClearMapIndex groupSlot, posInGroup
+        '
+        'Update hash map with new key
+        groupSlot = hVal And Var.Hash.GroupMask
+        Do While Var.Hash.Groups(groupSlot).Count = groupSize
+             groupSlot = (groupSlot + 1) Mod Var.Hash.GroupCount
+        Loop
+        With Var.Hash.Groups(groupSlot)
+            .Index(.Count) = i
+            .Control = .Control Or (controlByte * Mem.Look(0).ByteShiftL(.Count))
+            .Count = .Count + 1
+            .WasEverFull = .WasEverFull Or (.Count = groupSize)
+        End With
+        '
+        GetIndex OldKey, i, , groupSlot, , posInGroup
+    Loop Until i = notFound
 End Property
 
 Private Sub ClearMapIndex(ByRef groupSlot As Long, ByRef posInGroup As Long)
     Dim lastPos As Long
+    Dim i As Long
+    Dim m As LongPtr
     '
     With Var.Hash.Groups(groupSlot)
         lastPos = .Count - 1
-        If posInGroup < lastPos Then 'Swap
-            .Index(posInGroup) = .Index(lastPos)
-            .Control = .Control And Mem.Look(0).ByteOff(posInGroup)
+        '
+        For i = posInGroup To lastPos - 1
+            .Index(i) = .Index(i + 1)
+        Next i
+        '
+        m = Mem.Look(0).KeepMask(posInGroup)
 #If JapanYen Then
-            .Control = .Control Or Fix(((.Control And Mem.Look(0).ByteMask(lastPos)) _
-                                   / Mem.Look(0).ByteShiftL(lastPos - posInGroup)))
+        .Control = (.Control And m) Or (Fix(.Control / 256) And Not m)
 #Else
-            .Control = .Control Or ((.Control And Mem.Look(0).ByteMask(lastPos)) _
-                                   \ Mem.Look(0).ByteShiftL(lastPos - posInGroup))
+        .Control = (.Control And m) Or ((.Control \ 256) And Not m)
 #End If
-        End If
         .Index(lastPos) = 0
-        .Control = .Control And Mem.Look(0).ByteOff(lastPos)
         .Count = .Count - 1
     End With
 End Sub
@@ -1321,7 +1381,7 @@ End Property
 Public Property Get KeysItems2D() As Variant()
     If Var.UsedCount = 0 Then
         Dim v As Variant
-        ReDim v(0 To 0, 0 To 0) As Variant
+        ReDim v(0 To 0, 0 To 1) As Variant
         '
         With Mem.Common(0)
             .saP.pvData = VarPtr(v) + 8
@@ -1366,7 +1426,7 @@ Public Property Get KeysItems2D() As Variant()
 End Property
 
 Public Sub PredictCount(ByVal expectedCount As Long)
-    Const maxGroups As Long = HashMeta.[_modHM] / groupSize
+    Const maxGroups As Long = HashMeta.[_modHM] / &H80&
     Dim expectedGroups As Long
     '
     If expectedCount <= 0 Then Exit Sub
@@ -1376,8 +1436,9 @@ Public Sub PredictCount(ByVal expectedCount As Long)
     '
     If Var.Hash.GroupCount = 0 Then
         If expectedGroups > initialGroupCount Then Init expectedGroups
-    ElseIf expectedGroups > Var.Hash.GroupCount * 2 Then
+    ElseIf expectedGroups > Var.Hash.GroupCount Then
         Rehash expectedGroups
+        'Could ReDim Preserve here
     End If
 End Sub
 
@@ -1512,14 +1573,10 @@ Private Sub InitLookups(ByRef vlook As Lookups)
     '
     With vlook
         .ByteShiftL(0) = 1
-        .ByteMask(0) = &H7F
-        .ByteOff(0) = Not .ByteMask(0)
         For i = 1 To groupSize - 1
-            .PositionMask(i - 1) = .ByteShiftL(i - 1) * &H80
+            .CountMask(i) = .ByteShiftL(i - 1) * &H80 + .CountMask(i - 1)
             .ByteShiftL(i) = .ByteShiftL(i - 1) * &H100
-            .CountMask(i) = .PositionMask(i - 1) + .CountMask(i - 1)
-            .ByteMask(i) = .ByteMask(i - 1) * &H100
-            .ByteOff(i) = Not .ByteMask(i)
+            .KeepMask(i) = .KeepMask(i - 1) * &H100 + &H7F
         Next i
         .CountMask(groupSize) = highBitOnly
         '
@@ -1699,7 +1756,7 @@ Friend Sub InitStructs(ByRef dict As Dictionary _
         saPtrs(4) = VarPtr(saC)
         '
         If InIde() Then
-            On Error Resume Next 'In case scrun.dll not available
+            On Error Resume Next 'In case scrrun.dll not available
             Set temp = CreateObject("Scripting.Dictionary")
             On Error GoTo 0
         End If
@@ -1837,9 +1894,9 @@ Friend Sub InitStructs(ByRef dict As Dictionary _
     End If
     h.saP.pvData = prevPtr + h.nextPtrOffset
     Mem.RPtr(0) = v.Dealloc.ThisPtr
+Initialized:
 #End If
     '
-Initialized:
 #If x64StackIssues Then
     If m.ItemGetCallPtr(0) <> h.stItemGet.callTypePtr Or _
        m.NewEnumCallPtr(0) <> h.stNewEnum.callTypePtr Then FixStackBugs h
@@ -1958,7 +2015,7 @@ Private Sub FixStackSize(ByRef h As Globals _
     st.argSize(earlyBound) = initialSize
     st.argSize(lateBound) = newSize
     '
-    'Update size of aguments for 'invoked' asm i.e. H in 'SUB R12, 0xHHHH
+    'Update size of arguments for 'invoked' asm i.e. H in 'SUB R12, 0xHHHH
     st.argSizeInvokePtr = funcPtr + &H18
     h.saI.pvData = st.argSizeInvokePtr
     Mem.RInt(0) = newSize
@@ -2132,9 +2189,11 @@ Private Sub RemoveUnusedEnums(Optional ByVal searchPtr As LongPtr _
             ElseIf Mem.RPtr(0) = searchPtr Then
                 If replacePtr = NullPtr Then
                     Var.Enums.enumsColl.Remove CStr(ptr)
-                Else
-                    Mem.RPtr(0) = replacePtr
+                    #If TWINBASIC Then
+                        RestoreVtbl ptr
+                    #End If
                 End If
+                Mem.RPtr(0) = replacePtr
             End If
         Next e
         Var.Enums.hasEnum = (Var.Enums.enumsColl.Count > 0)
