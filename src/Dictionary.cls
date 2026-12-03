@@ -830,11 +830,12 @@ Private Sub GetIndex(ByRef Key As Variant _
                 End If
             Else
 #End If
-                .saI.rgsabound0.cElements = Len(Key)
                 If Var.Compare = vbBinaryCompare Then
+                    .saI.rgsabound0.cElements = Len(Key)
                     .saI.pvData = StrPtr(Key)
                 Else
                     Dim s As String: s = LCase$(Key)
+                    .saI.rgsabound0.cElements = Len(s)
                     .saI.pvData = StrPtr(s)
                 End If
                 hVal = 0
