@@ -893,17 +893,18 @@ Private Sub GetIndex(ByRef Key As Variant _
         End With
         Const n1& = 1201, n2& = 2701, n3& = 131, n4& = 28571
         Const infOrNaN As Integer = &H7FF0 'Exponent bits for Double Float
+        Dim highBits As Integer: highBits = Mem.RInt(3)
         #If x64 Then
             Const maskLL As LongLong = HashMeta.[_maskHM]
             Const iSignBit As Integer = &H8000
             Const factionalBits As LongLong = &HFFFFFFFFFFFFF^
             Const normalBit As LongLong = factionalBits + 1
             Dim h As LongLong, bitFinder As LongLong
-            Dim highBits As Integer: highBits = Mem.RInt(3)
             '
             If (highBits And infOrNaN) = infOrNaN Then
                 hVal = (highBits * n1 + Mem.RInt(0) * n4) And [_maskHM]
             Else
+                If Mem.Common(0).d = 0 Then highBits = 0 'In case of -0#
                 h = Mem.RPtr(0) And factionalBits Or normalBit
 #If JapanYen Then
                 bitFinder = h Or Mem.Look(0).ExpPos(Fix((highBits And &H3F0) / &H10))
@@ -916,9 +917,13 @@ Private Sub GetIndex(ByRef Key As Variant _
                 hVal = CLng(h And maskLL) Or m
             End If
         #Else
-            If (Mem.RInt(3) And infOrNaN) = infOrNaN Then m = 0
+            If (highBits And infOrNaN) = infOrNaN Then
+                m = 0
+            ElseIf Mem.Common(0).d = 0 Then
+                highBits = 0 'In case of -0#
+            End If
             hVal = (Mem.RInt(0) * n4 + Mem.RInt(1) * n3 _
-                  + Mem.RInt(2) * n2 + Mem.RInt(3) * n1) And [_maskHM] Or m
+                  + Mem.RInt(2) * n2 + highBits * n1) And [_maskHM] Or m
         #End If
     Else
         hVal = vt 'vbEmpty (0) or vbNull (1)

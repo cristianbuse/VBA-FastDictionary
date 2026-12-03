@@ -275,6 +275,7 @@ Private Sub TestDictionaryExists()
     d.Add SNaN, 3
     d.Add QNaN, 4
     '
+    Debug.Assert d.Exists(-0#)
     Debug.Assert d.Exists("key1")
     Debug.Assert Not d.Exists("key2")
     Debug.Assert d.Exists("key3")
