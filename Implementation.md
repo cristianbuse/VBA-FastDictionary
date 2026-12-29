@@ -839,7 +839,7 @@ Compared to a Scripting.Dictionary, this Dictionary has a few extra methods that
 - ```KeysItems2D``` - returns a 2D array of all the Keys and Items
 - ```PredictCount``` - if the number of Key-Item pairs is known upfront or if a good guess is possible, then a call to ```PredictCount``` with the expected number of pairs will prepare the internal size of the hash map so that there are no calls made to ```Rehash```. This results in better performance
 - ```Self``` - this method is useful in ```With New Dictionary``` code blocks
-- ```TryGetItem``` - returns a ```Boolean``` indicating if the given input Key exists while also returning the corresponding Item by reference. It does not throw an error
+- ```TryGetItem``` - returns a ```Boolean``` indicating if the given input Key exists while also returning the corresponding Item by reference. It does not throw an error for missing or unsupported keys; ```OutItem``` should be a ```Variant``` (or a type compatible with the stored Item)
 - ```IsDuplicate``` - if ```AllowDuplicateKeys``` is ```True``` then this function checks if a specific Key appears more than once
 - ```ItemsByKey``` - returns a ```Collection``` with all Items corresponding to a specific Key. Can return multiple Items only if ```AllowDuplicateKeys``` is ```True```
 

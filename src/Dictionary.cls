@@ -206,6 +206,7 @@ Private Type HashMap
     MaxLoad As Long
     GroupMask As Long
     ControlMask As Long
+    FullGroupCount As Long
 End Type
 
 #If x32 Then
@@ -588,6 +589,7 @@ Public Function Add(ByRef Key As Variant _
         Var.LastHash.isSet = False
     Else
         GetIndex Key, i, hVal, groupSlot, controlByte, IgnoreErrors:=IgnoreErrors
+        If i = noHashSupport Then Exit Function
         If i <> notFound And Not Var.AllowDuplicateKeys Then
             If IgnoreErrors Then Exit Function
             Err.Raise 457, TypeName(Me) & ".Add"
@@ -596,6 +598,7 @@ Public Function Add(ByRef Key As Variant _
     Add = True
     '
     If Var.Count > Var.UBound Then
+        If Var.Enums.hasEnum Then RemoveUnusedEnums
         If (Var.Count > Var.UsedCount * 2) And (Not Var.Enums.hasEnum) Then
             'Compact storage as there are too many removed items
             Dim m As Long, j As Long, k As Long
@@ -636,7 +639,6 @@ Public Function Add(ByRef Key As Variant _
             '
             If Var.Enums.hasEnum Then
                 Dim ptr As LongPtr: ptr = VarPtr(Var.Keys(0))
-                RemoveUnusedEnums
             End If
             #If x64 Then 'Extra member for safe IEnumVariant
                 ReDim Preserve Var.Keys(0 To Var.UBound + 1)
@@ -650,11 +652,20 @@ Public Function Add(ByRef Key As Variant _
         End If
     End If
     i = Var.Count
-    Var.Count = Var.Count + 1
     Var.UsedCount = Var.UsedCount + 1
     If Var.UsedCount > Var.Hash.MaxLoad Then
         Rehash Var.Hash.GroupCount * 2
         UpdateGroupControl hVal, groupSlot, controlByte
+    ElseIf Var.AllowDuplicateKeys And Var.Hash.Groups(groupSlot).WasEverFull Then
+        Dim startSlot As Long: startSlot = groupSlot
+        Do While Var.Hash.Groups(groupSlot).WasEverFull
+            groupSlot = (groupSlot + 1) Mod Var.Hash.GroupCount
+            If groupSlot = startSlot Then
+                Rehash Var.Hash.GroupCount
+                UpdateGroupControl hVal, groupSlot, controlByte
+                Exit Do
+            End If
+        Loop
     ElseIf Var.Hash.Groups(groupSlot).Count = groupSize Then
         'This can only happen if ClearMapIndex was previously called
         groupSlot = hVal Mod Var.Hash.GroupCount
@@ -662,12 +673,18 @@ Public Function Add(ByRef Key As Variant _
              groupSlot = (groupSlot + 1) Mod Var.Hash.GroupCount
         Loop
     End If
+    Var.Count = i + 1
     '
     With Var.Hash.Groups(groupSlot)
         .Index(.Count) = i
         .Control = .Control Or (controlByte * Mem.Look(0).ByteShiftL(.Count))
         .Count = .Count + 1
-        .WasEverFull = .WasEverFull Or (.Count = groupSize)
+        If Not .WasEverFull Then
+            If .Count = groupSize Then
+                .WasEverFull = True
+                Var.Hash.FullGroupCount = Var.Hash.FullGroupCount + 1
+            End If
+        End If
     End With
     '
 #If x64 Then
@@ -752,7 +769,12 @@ Private Sub Rehash(ByVal newGroupCount As Long)
 #End If
                 .Control = .Control Or (ctrlByte * Mem.Look(0).ByteShiftL(.Count))
                 .Count = .Count + 1
-                .WasEverFull = .WasEverFull Or (.Count = groupSize)
+                If Not .WasEverFull Then
+                    If .Count = groupSize Then
+                        .WasEverFull = True
+                        Var.Hash.FullGroupCount = Var.Hash.FullGroupCount + 1
+                    End If
+                End If
             End With
         End If
     Next i
@@ -764,6 +786,7 @@ Private Sub InitHashMap(ByVal newGroupCount As Long)
     Var.Hash.GroupMask = Var.Hash.GroupCount - 1
     '&H80& bit cannot be multiplied with byteBroadcast without causing overflow
     Var.Hash.ControlMask = Var.Hash.GroupCount * &H7F&
+    Var.Hash.FullGroupCount = 0
 End Sub
 
 'Returns (By Ref) non-zero data index if key is found
@@ -1037,6 +1060,12 @@ Public Property Let CompareMode(ByVal compMode As VbCompareMethod)
         Err.Raise 5, TypeName(Me) & ".CompareMode", "Dict contains data"
     ElseIf compMode < minMode Or compMode > maxMode Then
         Err.Raise 5, TypeName(Me) & ".CompareMode", "Invalid compare method"
+    ElseIf compMode > vbTextCompare Then
+        On Error Resume Next
+        Dim b As Boolean: b = (StrComp("a", "a", compMode) = 0)
+        On Error GoTo 0
+        If Not b Then Err.Raise 5, TypeName(Me) & ".CompareMode" _
+                                 , "Invalid compare method"
     End If
     Var.Compare = compMode
 #If Windows Then
@@ -1225,9 +1254,9 @@ Public Property Let Key(ByRef OldKey As Variant, ByRef NewKey As Variant)
     Dim posInGroup As Long
     Dim controlByte As Long
     Dim i As Long
+    Dim n As Long
     '
-    GetIndex NewKey, i, hVal, , controlByte, hashOnly:=Var.AllowDuplicateKeys
-    If i > notFound Then Err.Raise 457
+    GetIndex NewKey, n, hVal, , controlByte
     GetIndex OldKey, i, , groupSlot, , posInGroup
     '
     'We raise error manually to avoid issue #14
@@ -1238,6 +1267,10 @@ Public Property Let Key(ByRef OldKey As Variant, ByRef NewKey As Variant)
         #Else
             Err.Raise 9, TypeName(Me) & ".Key"
         #End If
+    End If
+    If n > notFound Then
+        If n = i Then Exit Property
+        If Not Var.AllowDuplicateKeys Then Err.Raise 457
     End If
     '
     Do
@@ -1256,8 +1289,7 @@ Public Property Let Key(ByRef OldKey As Variant, ByRef NewKey As Variant)
         Else
             If isObj Then Set Var.Keys(i) = NewKey Else Var.Keys(i) = NewKey
         End If
-        If Var.Meta(i) And isItemObjBit Then hVal = hVal Or isItemObjBit
-        Var.Meta(i) = hVal
+        Var.Meta(i) = hVal Or (Var.Meta(i) And isItemObjBit)
     #Else
         With Var.Keys(i)
             .IsKeyObj = CBool(hVal And HashMeta.hmObject)
@@ -1277,11 +1309,19 @@ Public Property Let Key(ByRef OldKey As Variant, ByRef NewKey As Variant)
             .Index(.Count) = i
             .Control = .Control Or (controlByte * Mem.Look(0).ByteShiftL(.Count))
             .Count = .Count + 1
-            .WasEverFull = .WasEverFull Or (.Count = groupSize)
+            If Not .WasEverFull Then
+                If .Count = groupSize Then
+                    .WasEverFull = True
+                    Var.Hash.FullGroupCount = Var.Hash.FullGroupCount + 1
+                End If
+            End If
         End With
         '
         GetIndex OldKey, i, , groupSlot, , posInGroup
     Loop Until i = notFound
+    If (Var.Hash.FullGroupCount * groupSize - Var.UsedCount) * 2 > Var.Hash.MaxLoad Then
+        Rehash Var.Hash.GroupCount
+    End If
 End Property
 
 Private Sub ClearMapIndex(ByRef groupSlot As Long, ByRef posInGroup As Long)
@@ -1458,6 +1498,8 @@ Public Function Remove(ByRef Key As Variant _
     Dim i As Long
     Dim j As Long
     Dim ptr As LongPtr
+    Dim oItem As Variant
+    Dim oKey As Variant
     '
     GetIndex Key, i, , groupSlot, , posInGroup, IgnoreErrors:=IgnoreErrors
     If i <= notFound Then
@@ -1469,6 +1511,14 @@ Public Function Remove(ByRef Key As Variant _
         #End If
     End If
     Remove = True
+    'Avoid reentrancy when a Class_Terminate modifies the dictionary during Remove
+#If x64 Then
+    If Var.Meta(i) And isItemObjBit Then Set oItem = Var.Items(i)
+    If Var.Meta(i) And hmObject Then Set oKey = Var.Keys(i)
+#Else
+    If Var.Keys(i).IsItemObj Then Set oItem = Var.Items(i)
+    If Var.Keys(i).IsKeyObj Then Set oKey = Var.Keys(i).Value
+#End If
     If Var.UsedCount = 1 Then
         Init
         Exit Function
@@ -1518,7 +1568,7 @@ Public Function Remove(ByRef Key As Variant _
                 #End If
             End If
         End If
-        Exit Function
+        GoTo CheckStaleGroups
     End If
     If Var.Count > Var.UsedCount Then
         i = lastPos - 1
@@ -1546,6 +1596,10 @@ Public Function Remove(ByRef Key As Variant _
         Var.Keys(lastPos).Value = Empty
     #End If
     Var.Count = Var.Count - 1
+CheckStaleGroups:
+    If (Var.Hash.FullGroupCount * groupSize - Var.UsedCount) * 2 > Var.Hash.MaxLoad Then
+        Rehash Var.Hash.GroupCount
+    End If
 End Function
 
 Public Sub RemoveAll()
@@ -2194,6 +2248,13 @@ Private Sub RemoveUnusedEnums(Optional ByVal searchPtr As LongPtr _
                     #End If
                 End If
                 Mem.RPtr(0) = replacePtr
+#If TWINBASIC = 0 Then
+            Else
+                .saP.pvData = ptr + ptrSize
+                If (Mem.RPtr(0) And &H7FFFFFFF) <= 2 Then 'Only enumsColl + e
+                    Var.Enums.enumsColl.Remove CStr(ptr)
+                End If
+#End If
             End If
         Next e
         Var.Enums.hasEnum = (Var.Enums.enumsColl.Count > 0)
@@ -2563,7 +2624,8 @@ Public Property Let CreateEmptyItemIfMissingKey(ByVal newValue As Boolean)
 End Property
 
 'Alternative method to Item (Get)
-'Does not throw
+'Does not throw for missing or unsupported keys
+'OutItem should be a Variant (or a type compatible with the stored Item)
 'Does not add Key if missing
 Public Function TryGetItem(ByRef Key As Variant _
                          , ByRef OutItem As Variant) As Boolean
