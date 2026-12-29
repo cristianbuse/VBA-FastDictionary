@@ -102,6 +102,12 @@ Private Sub TestDictionaryAdd()
     Debug.Assert d.Add("test add", New Collection)
     Debug.Assert d.Add("test add" & vbNewLine, 1)
     Debug.Assert d.Add("test add" & vbNullChar, 1)
+    '
+    Set d = New Dictionary
+    d.AllowDuplicateKeys = True
+    Debug.Assert Not d.Add(Array(1, 2), "arr", IgnoreErrors:=True)
+    Debug.Assert d.Count = 0
+    Debug.Assert Not d.Exists(Empty)
 End Sub
 Private Function GetDefaultInterface(ByVal obj As stdole.IUnknown) As Object
     Set GetDefaultInterface = obj
@@ -167,6 +173,71 @@ Private Sub TestDictionaryAllowDuplicateKeys()
     d.Add "k", 18
     Debug.Assert d("k") = 17
     Debug.Assert d.Index("k") = 0
+    '
+    'Duplicates must preserve insertion order after removal and re-add
+    d.RemoveAll
+    For i = 1 To 17
+        d.Add "k", i
+    Next i
+    d.Remove "k"
+    d.Add "k", 18
+    Dim dupItems As Collection: Set dupItems = d.ItemsByKey("k")
+    Debug.Assert dupItems.Count = 17
+    For i = 1 To 17
+        Debug.Assert dupItems(i) = i + 1
+    Next i
+    For i = 1 To 7
+        d.Remove "k"
+    Next i
+    Debug.Assert d("k") = 9
+    Debug.Assert d.Index("k") = 0
+    '
+    'Renaming duplicate keys with mixed object and non-object items
+    Dim c As New Collection
+    d.RemoveAll
+    d.Add "k", c
+    d.Add "k", 5
+    d.Add "k", Nothing
+    d.Add "k", "text"
+    d.Key("k") = "z"
+    Debug.Assert Not d.Exists("k")
+    Debug.Assert d.ItemsByKey("z").Count = 4
+    Debug.Assert d.ItemAtIndex(0) Is c
+    Debug.Assert d.ItemAtIndex(2) Is Nothing
+    On Error Resume Next
+    v = d.ItemAtIndex(1)
+    Debug.Assert Err.Number = 0
+    Debug.Assert v = 5
+    Err.Clear
+    v = d.ItemAtIndex(3)
+    Debug.Assert Err.Number = 0
+    Debug.Assert v = "text"
+    Err.Clear
+    v = d.KeysItems2D
+    Debug.Assert Err.Number = 0
+    Err.Clear
+    d.Remove "z"
+    v = d("z")
+    Debug.Assert Err.Number = 0
+    Debug.Assert v = 5
+    On Error GoTo 0
+    '
+    'Renaming a key to an equal key with duplicates allowed
+    d.RemoveAll
+    d.Add "a", 1
+    d.Add "a", 2
+    d.Add "b", 3
+    d.Key("a") = "a"
+    Debug.Assert d.Count = 3
+    Debug.Assert d.ItemsByKey("a").Count = 2
+    Debug.Assert d("b") = 3
+    '
+    d.RemoveAll
+    d.CompareMode = vbTextCompare
+    d.Add "a", 1
+    d.Key("a") = "A"
+    Debug.Assert d.Count = 1
+    Debug.Assert d("a") = 1
 End Sub
 
 Private Sub TestDictionaryCompare()
@@ -212,6 +283,25 @@ Private Sub TestDictionaryCompare()
 #If Mac = 0 Then
     Debug.Assert Not d.Exists(ldz)
 #End If
+    '
+    'Invalid CompareMode values must be rejected immediately
+    Dim mode As Variant
+    Dim isFound As Boolean
+    For Each mode In Array(-1, 2, 5000)
+        Set d = New Dictionary
+        On Error Resume Next
+        d.CompareMode = mode
+        If Err.Number = 0 Then
+            d.Add "a", 1
+            isFound = d.Exists("a")
+            Debug.Assert Err.Number = 0
+            Debug.Assert isFound
+        Else
+            Debug.Assert Err.Number = invalidCallErr
+            Debug.Assert d.CompareMode = vbBinaryCompare
+        End If
+        On Error GoTo 0
+    Next mode
 End Sub
 
 Private Sub TestDictionaryCount()
@@ -745,6 +835,34 @@ Private Sub TestDictionaryKey()
     d.Key("oldkey") = "newKey"
     Debug.Assert Err.Number = 0
     On Error GoTo 0
+    '
+    'Scripting.Dictionary compatibility for Key (Let)
+    d.RemoveAll
+    d.CompareMode = vbBinaryCompare
+    d.Add "a", 1
+    d.Add "b", 2
+    On Error Resume Next
+    d.Key("a") = "a" 'Renaming a key to itself must not raise 457
+    Debug.Assert Err.Number = 0
+    Debug.Assert d.Count = 2
+    Debug.Assert d("a") = 1
+    Err.Clear
+    d.Key("missing") = "b" 'Missing OldKey checked before existing NewKey
+    If d.StrictScriptingMode Then
+        Debug.Assert Err.Number = failedScriptingErr
+    Else
+        Debug.Assert Err.Number = keyOrIndexNotFoundErr
+    End If
+    Err.Clear
+    d.RemoveAll
+    d.CompareMode = vbTextCompare
+    d.Add "abc", 1
+    d.Key("abc") = "ABC" 'Renaming to same key in different case (text mode)
+    Debug.Assert Err.Number = 0
+    Debug.Assert d.Count = 1
+    Debug.Assert d("abc") = 1
+    If d.StrictScriptingMode Then Debug.Assert d.KeyAtIndex(0) = "abc"
+    On Error GoTo 0
 End Sub
 
 Private Sub TestDictionaryKeyAtIndex()
@@ -1185,6 +1303,29 @@ Private Sub TestDictionaryRemove()
         Debug.Assert Not d.Exists(CVErr(i))
         Debug.Assert d.Count = 5 - i
     Next i
+    '
+    'Removing Empty or "" when it was the pair that triggered Rehash
+    Dim blankKey As Variant
+    Dim n As Variant
+    For Each blankKey In Array(Empty, vbNullString)
+        For Each n In Array(63, 64, 65, 128, 256)
+            d.RemoveAll
+            For i = 1 To n
+                d.Add i, i
+            Next i
+            d.Add blankKey, "blank"
+            Debug.Assert d.Exists(blankKey)
+            '
+            Debug.Assert d.Remove(blankKey)
+            Debug.Assert Not d.Exists(blankKey)
+            Debug.Assert Not d.Remove(blankKey, IgnoreErrors:=True)
+            Debug.Assert d.Count = n
+            Debug.Assert d.Exists(n) 'Unrelated pair must not be removed
+            '
+            Debug.Assert d.Add(blankKey, "again", IgnoreErrors:=True)
+            Debug.Assert d.Count = n + 1
+        Next n
+    Next blankKey
 End Sub
 
 Private Sub TestDictionaryRemoveAll()
@@ -1463,6 +1604,21 @@ Private Sub TestDictionaryIsDuplicate()
     d.Add "abc", 1
     d.Add "ABC", 2
     Debug.Assert d.IsDuplicate("abc")
+    '
+    'Blank key added on Rehash must not be mapped twice
+    Dim blankKey As Variant
+    Dim i As Long
+    d.RemoveAll
+    d.CompareMode = vbBinaryCompare
+    For Each blankKey In Array(Empty, vbNullString)
+        d.RemoveAll
+        For i = 1 To 64
+            d.Add i, i
+        Next i
+        d.Add blankKey, "only once"
+        Debug.Assert Not d.IsDuplicate(blankKey)
+        Debug.Assert d.ItemsByKey(blankKey).Count = 1
+    Next blankKey
 End Sub
 
 Private Sub TestDictionaryCompact()
